@@ -1,9 +1,8 @@
 # Shared actions
 
 The building blocks every Karya Labs repository's workflows use, so a pin
-or a setup step is fixed in one place. The process they serve is
-[docs/engineering-process.md](https://github.com/karyalabs/matty/blob/master/docs/engineering-process.md)
-in matty (section 7).
+or a setup step is fixed in one place. Each repository's own workflow files
+say what runs when.
 
 Use them by the major version branch `v1`:
 
