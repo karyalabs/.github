@@ -1,0 +1,15 @@
+name: Explain a failed run
+description: >-
+  Reads the logs of this run's failed jobs and keeps what matters: the compiler's
+  error with its file and line, the failed test with its panic, the advisory
+  and its fix. They become annotations (ten at most) and the run's summary, so
+  that nobody has to read a log of 300 KB. Put it last in the job that needs all the
+  others, with `if: failure()`. It decides nothing. The job needs the
+  permission `actions: read`.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 "$GITHUB_ACTION_PATH/explain.py" --run "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"

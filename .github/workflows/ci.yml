@@ -46,6 +46,21 @@ jobs:
       - name: bump-downstream moves the crate and the pins it shares
         if: runner.os == 'Linux'
         run: python3 -I actions/bump-downstream/test_bump.py
+      - name: report-failure opens, updates and closes its issue
+        if: runner.os == 'Linux'
+        run: python3 -B actions/report-failure/test_report.py
+      - name: explain-failure finds the error in each kind of log
+        if: runner.os == 'Linux'
+        run: python3 -B actions/explain-failure/test_explain.py
+      # The runner reads an action.yml its own way, so load both for real. This run
+      # has no failed job to explain. The report may not write, and has nothing to.
+      - uses: ./actions/explain-failure
+        if: runner.os == 'Linux'
+      - uses: ./actions/report-failure
+        if: runner.os == 'Linux'
+        with:
+          title: The actions' own test
+          needs: '{"a": {"result": "success"}}'
       - id: runners
         uses: ./actions/pick-runners
         with:

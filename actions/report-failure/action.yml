@@ -1,0 +1,32 @@
+name: Report a failing workflow
+description: >-
+  Keeps one issue that says whether a workflow is failing on the default
+  branch: opens it or comments on it, with each job's errors, and closes it
+  when a run is green again. Run it in a last job that needs all the others,
+  with `if: !cancelled()` (in the braces of an expression) and not
+  `failure()`, which is false when a
+  job found no machine or ran out of time. The job needs the permissions
+  `actions: read`, `checks: read` and `issues: write`.
+inputs:
+  title:
+    description: The issue's title, such as "Nightly is failing".
+    required: true
+  needs:
+    description: The results of the jobs before it, `toJSON(needs)`.
+    required: true
+  may-be-cancelled:
+    description: >-
+      A regular expression for the names of jobs that may go without a
+      machine. Such a run warns, and closes nothing. A job that started
+      and ran out of time still counts.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TITLE: ${{ inputs.title }}
+        NEEDS: ${{ inputs.needs }}
+        MAY_BE_CANCELLED: ${{ inputs.may-be-cancelled }}
+      run: python3 "$GITHUB_ACTION_PATH/report.py" "$TITLE" --may-be-cancelled "$MAY_BE_CANCELLED"
