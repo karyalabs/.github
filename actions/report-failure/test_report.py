@@ -89,6 +89,9 @@ class Report(unittest.TestCase):
         sent = self.run_it([job("web", "success")], issues=[(4, TITLE)])
         self.assertIn("state=closed", sent[1])
         self.assertEqual(self.run_it([job("web", "success")]), [])
+        partly = self.run_it([job("web", "success"), job("night", "skipped")],
+                             needs={"web": "success", "night": "skipped"}, issues=[(4, TITLE)])
+        self.assertEqual(len(partly), 2)
         skipped = self.run_it([job("web", "skipped")], needs={"web": "skipped"}, issues=[(4, TITLE)])
         self.assertEqual(skipped, [])
 

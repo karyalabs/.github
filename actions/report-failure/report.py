@@ -80,8 +80,8 @@ def main():
     issues = gh(f"{repo}/issues?state=open&per_page=100&creator=github-actions%5Bbot%5D")
     issue = next((i["number"] for i in issues if i["title"] == args.title and "pull_request" not in i), None)
     if not wrong:
-        # A job that did not run says nothing, so it closes nothing either.
-        if issue and not excused and all(need["result"] == "success" for need in needs.values()):
+        # What did not run says nothing, so it closes nothing either.
+        if issue and not excused and any(need["result"] == "success" for need in needs.values()):
             gh(f"{repo}/issues/{issue}/comments", "-f", f"body=Green again on {sha}: {url}")
             gh(f"{repo}/issues/{issue}", "-X", "PATCH", "-f", "state=closed")
             print(f"Closed #{issue}.")
