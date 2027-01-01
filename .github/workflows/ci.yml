@@ -46,6 +46,9 @@ jobs:
       - name: bump-downstream moves the crate and the pins it shares
         if: runner.os == 'Linux'
         run: python3 -I actions/bump-downstream/test_bump.py
+      - name: report-failure opens, updates and closes its issue
+        if: runner.os == 'Linux'
+        run: python3 -B actions/report-failure/test_report.py
       - id: runners
         uses: ./actions/pick-runners
         with:
