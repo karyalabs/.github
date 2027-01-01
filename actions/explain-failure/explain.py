@@ -32,7 +32,14 @@ STOPPED = re.compile(r"##\[error\](Process completed with exit code|The operatio
 
 
 def gh(path, text=False):
-    done = subprocess.run(["gh", "api", path], check=True, capture_output=True)
+    command = ["gh", "api", path]
+    done = None
+    if text:
+        # A log has colors, which a newer gh refuses to print without this flag and
+        # an older one doesn't know.
+        done = subprocess.run([*command, "--allow-escape-sequences"], capture_output=True)
+    if done is None or done.returncode:
+        done = subprocess.run(command, check=True, capture_output=True)
     out = done.stdout.decode(errors="replace")
     return out if text else json.loads(out)
 
