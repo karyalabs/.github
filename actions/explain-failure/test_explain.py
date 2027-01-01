@@ -47,6 +47,23 @@ class Explain(unittest.TestCase):
         self.assertEqual(text, "---- a::b stdout ----\nthread 'a::b' (41) panicked at crates/a/tests/suite/b.rs:30:17:\n"
                                "assertion failed\n  left: 1")
 
+    def test_the_first_panic_and_numbers_in_it(self):
+        text = self.one("---- a stdout ----\nthread 'a' (1) panicked at a.rs:1:1:\n640: Bounds { x: 1 }\n"
+                        "stack backtrace:\n   0: std::x\n             at ./a.rs\n\nfailures:\n    a\n")
+        self.assertTrue(text.endswith("640: Bounds { x: 1 }"), text)
+        text = self.one("---- a stdout ----\nthread 'a' (1) panicked at a.rs:1:1:\nleft: 1\n\n"
+                        "thread 'w' (2) panicked at w.rs:1:1:\nchannel closed\n\nfailures:\n    a\n")
+        self.assertIn("left: 1", text)
+
+    def test_cargo_says_why(self):
+        text = self.one("error: failed to run custom build command for `a`\n\nCaused by:\n  no clang\n\nmore\n")
+        self.assertIn("no clang", text)
+
+    def test_only_the_step_that_failed(self):
+        before = "##[group]Run a\na\n##[endgroup]\nerror: attempt 1 failed, trying again\nfine\n"
+        found = explain.explain(before + "##[group]Run b\nb\n##[endgroup]\nValueError: no\n" + END)
+        self.assertEqual(found, ["ValueError: no"])
+
     def test_every_failed_test(self):
         tests = "".join(f"---- t{n} stdout ----\nthread 't{n}' panicked at a.rs:{n}:1:\nno\n\n" for n in range(40))
         found = explain.explain(log(f"failures:\n\n{tests}failures:\n    t0\n"))
@@ -84,6 +101,19 @@ class Explain(unittest.TestCase):
     def test_anything_else_is_the_end_of_its_step(self):
         self.assertEqual(self.one("not listed: onig_sys\nRun scripts/licenses and commit the list.\n"),
                          "not listed: onig_sys\nRun scripts/licenses and commit the list.")
+
+    def test_each_job_gets_an_annotation(self):
+        jobs = [{"id": n, "name": n, "conclusion": "failure", "html_url": "L",
+                 "steps": [{"name": "test", "conclusion": "failure"}]} for n in ("linux", "deny")]
+        many = "".join(f"error: {n}\n\n" for n in range(12))
+        out = io.StringIO()
+        with mock.patch.object(explain, "gh", side_effect=lambda path, text=False: (
+                log(many if "linux" in path else "error: old\n\n") if text else {"jobs": jobs, "total_count": 2})), \
+                mock.patch("sys.argv", ["explain.py", "--run", "a/b", "1"]), contextlib.redirect_stdout(out):
+            explain.main()
+        notes = [line for line in out.getvalue().splitlines() if line.startswith("::error")]
+        self.assertEqual(len(notes), 10)
+        self.assertIn("::error title=deny::error: old", notes)
 
     def test_a_log_cannot_give_the_runner_commands(self):
         job = {"id": 1, "name": "linux", "conclusion": "failure", "html_url": "L",

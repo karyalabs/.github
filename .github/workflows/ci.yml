@@ -52,6 +52,15 @@ jobs:
       - name: explain-failure finds the error in each kind of log
         if: runner.os == 'Linux'
         run: python3 -B actions/explain-failure/test_explain.py
+      # The runner reads an action.yml its own way, so load both for real. This run
+      # has no failed job to explain. The report may not write, and has nothing to.
+      - uses: ./actions/explain-failure
+        if: runner.os == 'Linux'
+      - uses: ./actions/report-failure
+        if: runner.os == 'Linux'
+        with:
+          title: The actions' own test
+          needs: '{"a": {"result": "success"}}'
       - id: runners
         uses: ./actions/pick-runners
         with:

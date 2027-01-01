@@ -26,8 +26,9 @@ NOISE = re.compile(
     r"error: (could not compile|test failed|aborting due to|\d+ targets? failed|process didn't exit)"
     r"|error: build failed|error: `.*` failed|##\[error\]Process completed with exit code"
 )
-BACKTRACE = re.compile(r"\s*(\d+: |at /|at \./|stack backtrace|note: run with|note: Some details)")
-WARNED = re.compile(r"\s*= note: `#\[")
+ASIDE = re.compile(r"\s*(note: run with `RUST_BACKTRACE|note: Some details are omitted|= note: `#\[)")
+STEP = "##[group]Run "
+STOPPED = re.compile(r"##\[error\](Process completed with exit code|The operation was canceled|The action .* has timed out)")
 
 
 def gh(path, text=False):
@@ -37,16 +38,30 @@ def gh(path, text=False):
 
 
 def clean(log):
-    return [COLOR.sub("", TIME.sub("", line)).rstrip()[:WIDTH] for line in log.splitlines()]
+    return [COLOR.sub("", TIME.sub("", line)).replace("\0", "").rstrip()[:WIDTH] for line in log.splitlines()]
+
+
+def failed_steps(lines):
+    """Only what the steps that failed printed: an earlier one may have said
+    "error" and gone on."""
+    start, kept = 0, []
+    for at, line in enumerate(lines):
+        if line.startswith(STEP):
+            start = at
+        elif STOPPED.match(line):
+            kept += lines[start:at + 1]
+            start = at + 1
+    return kept or lines
 
 
 def block(lines, start, ends):
-    """The lines from `start` until one that `ends`, without a backtrace."""
+    """The lines from `start` until one that `ends`."""
     found = [lines[start]]
-    for line in lines[start + 1:]:
-        if ends(line) or line.startswith(("##[error]", "##[group]", "##[endgroup]")):
+    for at in range(start + 1, min(len(lines), start + 300)):
+        line = lines[at]
+        if line.startswith(("##[error]", "##[group]", "##[endgroup]")) or ends(at):
             break
-        if not BACKTRACE.match(line) and not WARNED.match(line):
+        if not ASIDE.match(line):
             found.append(line)
     while found and not found[-1].strip():
         found.pop()
@@ -55,62 +70,74 @@ def block(lines, start, ends):
     return "\n".join(found)
 
 
-def rust_test(lines, at):
-    """A failed test's output, from its panic on when it says much before."""
-    end = next(
-        (i for i in range(at + 1, len(lines)) if re.match(r"---- .* ----$|failures:$|##\[", lines[i])), len(lines)
-    )
-    panics = [i for i in range(at, end) if re.match(r"thread '.*' .*panicked at ", lines[i])]
-    own = lines[:at + 1] + lines[panics[-1]:end] if panics else lines[:end]
-    return block(own, at, lambda _: False)
-
-
 def explain(log):
     """The errors in a log, each a short text, none of them twice."""
-    lines, found = clean(log), []
+    lines = failed_steps(clean(log))
+    found = {}
     in_command = False
+    skip_to = 0
+
+    def ends_error(at):
+        # Cargo gives its reasons after an empty line.
+        return not lines[at].strip() and not (at + 1 < len(lines) and lines[at + 1].startswith("Caused by:"))
+
+    def ends_test(at):
+        return lines[at] in ("failures:", "stack backtrace:") or re.match(r"---- .+ ----$", lines[at])
+
     for at, line in enumerate(lines):
         text = None
         # The command itself is printed before it runs, and can look like output.
-        if line.startswith("##[group]Run "):
+        if line.startswith(STEP):
             in_command = True
         elif line.startswith("##[endgroup]"):
             in_command = False
-        if in_command or NOISE.match(line):
+        if in_command or at < skip_to or NOISE.match(line):
             continue
         if re.match(r"error(\[[^\]]+\])?: ", line):
-            deny = re.match(r"error\[(vulnerability|unmaintained|unsound|yanked|banned|rejected|[a-z-]+)\]", line)
-            if deny:
-                # As far as the next one.
-                end = next((i for i in range(at + 1, len(lines)) if re.match(r"(error|warning)\b|##\[", lines[i])), len(lines))
-                whole = lines[at:end]
-                keep = [l.strip(" │├└─") for l in whole if re.search(r"├ (ID|Solution):|lock file|┌─ ", l)]
-                text = "\n".join([line, *dict.fromkeys(keep[:4])])
-            else:
-                text = block(lines, at, lambda l: not l.strip())
-        elif re.match(r"---- .+ (stdout )?----$", line):
-            text = rust_test(lines, at)
+            text = block(lines, at, ends_error)
+            if re.match(r"error\[[a-z-]+\]: ", line):
+                # cargo-deny: as far as the next one, the place, the number and the cure.
+                near = []
+                for other in lines[at + 1:at + 200]:
+                    if re.match(r"(error|warning)\b|##\[", other):
+                        break
+                    if re.search(r"├ (ID|Solution):|┌─ ", other):
+                        near.append(other.strip(" │├└─"))
+                if near:
+                    text = "\n".join([line, *dict.fromkeys(near[:4])])
+        elif re.match(r"---- .+ ----$", line):
+            # From its first panic on: what it printed before is its own.
+            first = at + 1
+            while first < len(lines) and not ends_test(first) and not re.match(r"thread '.*' .*panicked at ", lines[first]):
+                first += 1
+            panicked = first < len(lines) and not ends_test(first)
+            rest = block(lines, first, ends_test) if panicked else block(lines, at, ends_test).partition("\n")[2]
+            text = f"{line}\n{rest}"
+            skip_to = first + 1 if panicked else first
         elif line.startswith("Diff in "):
-            text = block(lines, at, lambda l: l.startswith("Diff in "))
+            text = block(lines, at, lambda i: lines[i].startswith("Diff in "))
         elif line.startswith("##[group]❌"):
             # Flutter folds each failure into a group of its own.
-            end = next((i for i in range(at + 1, len(lines)) if lines[i].startswith("##[")), len(lines))
-            thrown = next((i for i in range(at, end) if "EXCEPTION CAUGHT" in lines[i]), at)
-            own = [line.removeprefix("##[group]❌ "), *lines[thrown + 1:end]]
-            text = block(own, 0, lambda l: l.startswith("When the exception"))
+            first = at + 1
+            while first < len(lines) and not lines[first].startswith("##[") and "EXCEPTION CAUGHT" not in lines[first]:
+                first += 1
+            if first == len(lines) or lines[first].startswith("##["):
+                first = at
+            rest = block(lines, first, lambda i: lines[i].startswith("When the exception")).partition("\n")[2]
+            text = line.removeprefix("##[group]❌ ") + "\n" + rest
         elif re.match(r"(FAIL|ERROR): \S+ \(", line):
-            text = block(lines, at, lambda l: re.match(r"={20}|Ran \d+ test", l))
+            text = block(lines, at, lambda i: re.match(r"={20}|Ran \d+ test", lines[i]))
         elif line.startswith("##[error]"):
             text = line.removeprefix("##[error]")
-        elif re.match(r"::error.*::", line):
-            text = line
-        if text and text not in found:
-            found.append(text)
+        if text:
+            found[text] = True
+    found = list(found)
     if not found:
-        stop = next((i for i, l in enumerate(lines) if NOISE.match(l) and l.startswith("##[error]")), len(lines))
-        # What the last step printed, after its command and environment.
+        # What the step printed, after its command and environment.
+        stop = next((i for i, l in enumerate(lines) if STOPPED.match(l)), len(lines))
         start = max((i + 1 for i in range(stop) if lines[i] == "##[endgroup]"), default=0)
-        found = ["\n".join([l for l in lines[start:stop] if l.strip()][-LINES:])]
+        last = [l for l in lines[start:stop] if l.strip()][-LINES:]
+        found = ["\n".join(last)] if last else []
     if len(found) > ERRORS:
         found = found[:ERRORS] + [f"… and {len(found) - ERRORS} more errors"]
     return found
@@ -126,15 +153,23 @@ def failed_jobs(repo, run):
         page += 1
 
 
+def ran(job):
+    """Whether a machine took it."""
+    return any(s["conclusion"] not in (None, "skipped") or s.get("status") == "in_progress" for s in job["steps"])
+
+
 def of_job(repo, job):
     """What a job died of. Never raises: it must not hide the failure itself."""
-    step = next((s["name"] for s in job["steps"] if s["conclusion"] in ("failure", "cancelled")), None)
-    if not step:
+    if not ran(job):
         return "no step of it ran", []
+    wrong = (s["name"] for s in job["steps"] if s["conclusion"] not in ("success", "skipped"))
+    where = f'in "{next(wrong, "its end")}"'
     try:
-        return f'in "{step}"', explain(gh(f"repos/{repo}/actions/jobs/{job['id']}/logs", text=True))
-    except subprocess.CalledProcessError as error:
-        return f'in "{step}"', [f"Its log could not be read: {error.stderr.decode(errors='replace').strip()[:200]}"]
+        return where, explain(gh(f"repos/{repo}/actions/jobs/{job['id']}/logs", text=True))
+    except Exception as error:  # noqa: BLE001
+        said = getattr(error, "stderr", None)
+        said = said.decode(errors="replace").strip() if said else repr(error)
+        return where, [f"Its log could not be read: {said[:200]}"]
 
 
 def escape(text):
@@ -155,20 +190,20 @@ def main():
         print("\n\n".join(explain(open(args.log, encoding="utf-8", errors="replace").read())))
         return
     repo, run = args.run
-    summary, shown = [], 0
+    summary, notes = [], []
     for job in failed_jobs(repo, run):
         where, errors = of_job(repo, job)
         summary.append(f"### {job['name']}: {job['conclusion']}, {where}\n\n[Log]({job['html_url']})\n")
         print(f"\n{job['name']}: {job['conclusion']}, {where}")
-        for error in errors:
+        for rank, error in enumerate(errors):
             # More backticks than any error has.
             summary.append(f"`````text\n{error}\n`````\n")
             print(quote(error))
-            # GitHub keeps ten of a step. An annotation can be read without
-            # the log, and without signing in.
-            if shown < 10:
-                shown += 1
-                print(f"::error title={escape(job['name']).replace(',', '%2C').replace(':', '%3A')}::{escape(error)}")
+            notes.append((rank, len(notes), job["name"], error))
+    # GitHub keeps ten of a step, so each job's first comes before any second.
+    # An annotation can be read without the log.
+    for _, _, name, error in sorted(notes)[:10]:
+        print(f"::error title={escape(name).replace(',', '%2C').replace(':', '%3A')}::{escape(error)}")
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(path, "a") as out:
             out.write("\n".join(summary)[:900_000])
