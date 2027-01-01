@@ -21,6 +21,7 @@ Use them by the major version branch `v1`:
 | [`downstream-canary`](downstream-canary/action.yml) | Builds a consumer repository against this checkout through `[patch.crates-io]` |
 | [`bump-downstream`](bump-downstream/action.yml) | After a release, opens the consumer's pin bump PR (needs the Karya bot app) |
 | [`report-failure`](report-failure/action.yml) | Keeps one issue per workflow that is open while the default branch is red, with the errors in it |
+| [`explain-failure`](explain-failure/action.yml) | Turns a red run's logs into the few lines that say what went wrong, as annotations and a summary |
 
 Publishing stays in each repository's own workflow file: crates.io Trusted
 Publishing trusts the calling workflow, and composite actions keep it so.

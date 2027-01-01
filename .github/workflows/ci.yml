@@ -49,6 +49,9 @@ jobs:
       - name: report-failure opens, updates and closes its issue
         if: runner.os == 'Linux'
         run: python3 -B actions/report-failure/test_report.py
+      - name: explain-failure finds the error in each kind of log
+        if: runner.os == 'Linux'
+        run: python3 -B actions/explain-failure/test_explain.py
       - id: runners
         uses: ./actions/pick-runners
         with:

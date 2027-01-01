@@ -21,6 +21,8 @@ if args:
 data = json.loads((here / "data").read_text())
 if "/jobs?" in path:
     print(json.dumps({"total_count": len(data["jobs"]), "jobs": data["jobs"]}))
+elif path.endswith("/logs"):
+    print("2026-12-31T20:00:00.0000000Z error[E0061]: this function takes 1 argument\\n  --> src/a.rs:5:6")
 elif "/annotations" in path:
     print(json.dumps(data["annotations"]))
 else:
@@ -62,8 +64,10 @@ class Report(unittest.TestCase):
         sent = self.run_it([job("web", "failure", "build")], annotations=["E0425", "Process completed with exit code 1."])
         self.assertEqual([s[0] for s in sent], ["repos/a/b/issues"])
         self.assertIn(f"title={TITLE}", sent[0])
-        self.assertIn('**web**: failure in "build"', sent[0][-1])
+        self.assertIn('**web**: failure, in "build"', sent[0][-1])
         self.assertIn("E0425", sent[0][-1])
+        self.assertIn("E0061", sent[0][-1])
+        self.assertIn("src/a.rs:5:6", sent[0][-1])
         self.assertNotIn("exit code", sent[0][-1])
 
     def test_comments_on_the_open_one(self):

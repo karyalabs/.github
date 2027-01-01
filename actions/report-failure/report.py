@@ -10,8 +10,13 @@ one always means red now."""
 import argparse
 import json
 import os
+import pathlib
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "explain-failure"))
+import explain  # noqa: E402
 
 
 def gh(path, *args):
@@ -41,19 +46,20 @@ def bad(jobs, needs, may_be_cancelled=None):
     return wrong, excused
 
 
-def describe(job, annotations):
-    step = next((s["name"] for s in job["steps"] if s["conclusion"] in ("failure", "cancelled")), None)
-    lines = [f"**{job['name']}**: {job['conclusion']}" + (f" in \"{step}\"" if step else ", no step of it ran")]
+def describe(job, annotations, repo):
+    where, errors = explain.of_job(repo, job) if job["id"] else ("no step of it ran", [])
+    lines = [f"**{job['name']}**: {job['conclusion']}, {where}"]
     if job.get("html_url"):
         lines[0] += f" ([log]({job['html_url']}))"
-    messages = [
+    # Some of it is in no log, such as a job that ran out of time.
+    notes = [
         a["message"].strip() for a in annotations
         if a["annotation_level"] == "failure"
         and not a["message"].startswith("Process completed with exit code")
     ]
-    for message in messages[:10]:
-        # Four backticks, so a message that holds three stays inside.
-        lines.append("````\n" + message[:1500] + "\n````")
+    for message in dict.fromkeys([*(n for n in notes if not any(n in e for e in errors)), *errors][:10]):
+        # Five backticks, so a message that holds three or four stays inside.
+        lines.append("`````text\n" + message[:1500] + "\n`````")
     return "\n".join(lines)
 
 
@@ -90,7 +96,7 @@ def main():
     for job in wrong:
         # A job has the same number as its check run, which holds its errors.
         notes = gh(f"{repo}/check-runs/{job['id']}/annotations?per_page=50") if job["id"] else []
-        parts.append(describe(job, notes))
+        parts.append(describe(job, notes, os.environ['GITHUB_REPOSITORY']))
     body = "\n\n".join(parts)[:60000]
     print(body)
     if issue:
